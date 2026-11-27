@@ -1,13 +1,3 @@
-// 依存ライブラリなしの最小限のPDF書き出し。
-//
-// PDFは画像XObjectのフィルタとして DCTDecode (= JPEG) をそのまま解釈できる。
-// つまりJPEGのバイト列を再エンコードせず丸ごと埋め込めるので、
-// 画像1枚を1ページに貼るだけのPDFなら数十行で書ける。
-//
-// buildPdf(pages) の pages は以下の形:
-//   { jpeg: Uint8Array, pxW, pxH,          // 埋め込むJPEGとその画素サイズ
-//     pageW, pageH,                        // ページサイズ (pt)
-//     drawW, drawH, x, y }                 // ページ内の配置 (pt, 原点は左下)
 function buildPdf(pages) {
   const encoder = new TextEncoder();
   const parts = [];
@@ -19,8 +9,6 @@ function buildPdf(pages) {
     length += bytes.length;
   };
 
-  // オブジェクト番号: 1=カタログ, 2=ページツリー,
-  // 以降ページごとに [ページ, 内容ストリーム, 画像] の3つを消費する。
   const objectCount = 2 + pages.length * 3;
   const offsets = new Array(objectCount + 1).fill(0);
   const pageObjectNumber = (i) => 3 + i * 3;
@@ -32,7 +20,6 @@ function buildPdf(pages) {
   const endObject = () => push("endobj\n");
   const pt = (n) => n.toFixed(2);
 
-  // ヘッダ。2行目のバイナリコメントは「このファイルはバイナリだ」の慣習的な目印。
   push("%PDF-1.4\n");
   push(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
 
@@ -57,7 +44,6 @@ function buildPdf(pages) {
     );
     endObject();
 
-    // 画像空間は単位正方形なので、cm行列で目的の大きさ・位置へ写す。
     const content =
       `q\n${pt(page.drawW)} 0 0 ${pt(page.drawH)} ${pt(page.x)} ${pt(page.y)} cm\n/Im0 Do\nQ\n`;
     beginObject(contentNum);

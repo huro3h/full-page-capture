@@ -1,27 +1,17 @@
-// ページ側の下ごしらえとスクロール。
-// executeScript で毎回注入されるので、二重登録しないようフラグで守る。
 (() => {
   if (window.__fpcInstalled) return;
   window.__fpcInstalled = true;
 
   const STYLE_ID = "__fpc-style";
-  // sticky の基準位置をあり得ない値に飛ばすと、貼り付きが一度も成立せず素の位置に流れる。
-  // display:none や position:static と違ってレイアウトを壊さないのが利点。
   const FAR = "-1000000000px";
   const NEAR = "1000000000px";
 
-  // これ未満しか動かない要素はスクロールコンテナとみなさない。
   const MIN_SCROLLABLE = 200;
-  // ビューポートに対してこれより小さい領域は、本文ではなく脇のリストとみなす。
   const MIN_AREA_RATIO = 0.25;
 
-  /** @type {{el: HTMLElement, prop: string, value: string, priority: string}[]} */
   let savedStyles = [];
-  /** @type {{el: HTMLElement, anchorTop: boolean}[]} */
   let fixedElements = [];
-  /** @type {HTMLElement[]} */
   let stickyElements = [];
-  // スクロールの主体。ドキュメントとは限らない。
   let target = null;
   let origScroll = { x: 0, y: 0 };
   let prepared = false;
@@ -47,10 +37,6 @@
     savedStyles = [];
   }
 
-  // スクロールの主体を決める。
-  // 通常はドキュメントだが、ページによっては中の要素や同一オリジンのiframeが
-  // 実際のスクロールコンテナになっている。例えば HackMD の /community/ ビューは
-  // ノート本体を同一オリジンのiframeに入れており、親ページは1pxも動かない。
   function findScrollTarget() {
     const topScroller = documentScroller(document);
     if (topScroller.scrollHeight - topScroller.clientHeight > MIN_SCROLLABLE) {
@@ -64,7 +50,6 @@
       if (!best || candidate.amount > best.amount) best = candidate;
     };
 
-    // ページ内のスクロールコンテナ
     const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
     for (let el = document.documentElement; el; el = walker.nextNode()) {
       if (el.clientWidth * el.clientHeight < minArea) continue;
@@ -79,7 +64,6 @@
       });
     }
 
-    // 同一オリジンのiframe。クロスオリジンは contentDocument が読めないので諦める。
     for (const frame of document.querySelectorAll("iframe, frame")) {
       if (frame.clientWidth * frame.clientHeight < minArea) continue;
       let inner = null;
@@ -102,8 +86,6 @@
     return best || { scroller: topScroller, doc: document, host: null, kind: "document" };
   }
 
-  // 撮影で使える可視領域を、トップのビューポート座標で求める。
-  // コンテナが画面からはみ出していれば、その分は撮れないので切り詰める。
   function computeClip() {
     const viewW = document.documentElement.clientWidth;
     const viewH = document.documentElement.clientHeight;
@@ -134,8 +116,6 @@
     };
   }
 
-  // 出力画像のサイズ。コンテナが一部しか見えていない場合、
-  // 撮れるのは「スクロールしきれる量 + 一度に見える量」まで。
   function contentSize(clip) {
     const s = target.scroller;
     return {
@@ -170,8 +150,6 @@
     doc.documentElement.appendChild(style);
   }
 
-  // position:fixed / sticky の要素は、何もしないと1コマごとに写り込んで縞模様になる。
-  // ただしコンテナ大の要素はページ本体やモーダルの背景なので触ってはいけない。
   function collectStuckElements(doc, clip) {
     const vw = clip.w;
     const vh = clip.h;
@@ -183,7 +161,6 @@
       if (el.id === STYLE_ID) continue;
       const cs = getComputedStyle(el);
 
-      // 背景のパララックスもスクロールに追従させる。
       if (cs.backgroundAttachment === "fixed") setStyle(el, "background-attachment", "scroll");
 
       const pos = cs.position;
@@ -193,12 +170,8 @@
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       if (rect.width >= vw * 0.9 && rect.height >= vh * 0.9) continue;
-      // スクロール領域の外にある固定要素(左のサイドバーなど)は撮影中も動かず、
-      // 結果ページが1枚目から周囲として切り出す。隠すと周囲ごと消えてしまう。
       if (doc === document && target.host && !overlaps(rect, clip)) continue;
 
-      // サイトのヘッダー/ナビは「最上端に貼り付いた横長の帯」という形をしている。
-      // これを満たすものだけをヘッダー扱いし、宙に浮くチャットウィジェットやCookieバーは除く。
       if (pos === "sticky") sticky.push(el);
       else fixed.push({ el, anchorTop: rect.top <= 8 && rect.width >= vw * 0.6 });
     }
@@ -211,9 +184,6 @@
       if (cs.left !== "auto") setStyle(el, "left", "auto");
       if (cs.right !== "auto") setStyle(el, "right", "auto");
     }
-    // fixed は sticky と違って流し込めないので隠すしかない。
-    // ただし上端のヘッダーだけは1枚目に残す — 完成画像の先頭にナビが無いと不自然なため。
-    // 下端・中央に浮くものは、1枚目に残すとページ途中に紛れ込むので常に隠す。
     return fixed;
   }
 
@@ -221,7 +191,6 @@
     if (prepared) restore();
     prepared = true;
 
-    // 表示範囲だけを撮る場合はページに一切手を加えない。
     target =
       mode === "visible"
         ? { scroller: documentScroller(document), doc: document, host: null, kind: "document" }
@@ -230,12 +199,10 @@
     origScroll = { x: target.scroller.scrollLeft, y: target.scroller.scrollTop };
 
     if (mode !== "visible") {
-      // コンテナが画面外に追いやられていたら、まず見える位置へ持ってくる。
       if (target.host) target.host.scrollIntoView({ block: "nearest", inline: "nearest" });
       injectStyle(target.doc);
     }
 
-    // スクロールバーを消したあとに測る。消す前後で clientWidth がずれるため。
     const clip = computeClip();
     if (mode !== "visible") fixedElements = collectStuckElements(target.doc, clip);
 
@@ -247,10 +214,7 @@
       pageH,
       clip,
       scrollerKind: target.kind,
-      // デバイスピクセル比の算出に使う。撮影画像はビューポート全体なので、
-      // コンテナの幅ではなくウィンドウの幅と比べる必要がある。
       windowW: document.documentElement.clientWidth,
-      // スクロール領域の外(サイドバーやヘッダー)も含めて1画面ぶんを合成するのに使う。
       windowH: document.documentElement.clientHeight,
       title: document.title,
       url: location.href,
@@ -272,21 +236,11 @@
     return { ok: true };
   }
 
-  // 高速モード(CDPの captureBeyondViewport)用の下ごしらえ。
-  //
-  // captureBeyondViewport は実装によって「ビューポートを全高に広げて1回描く」場合と
-  // 「画面ぶんずつ区切って描いて繋ぐ」場合があり、後者になると fixed / sticky が
-  // 画面数ぶん繰り返し焼き付く。どちらになるかは実行ごとに変わる(実測で3回中2回が繰り返し)。
-  // 連写モードのように1枚ずつ制御できないので、撮る前に固定をやめさせるしかない。
   function flatten() {
     for (const { el, anchorTop } of fixedElements) {
-      // 上端のヘッダーは absolute にして文書の先頭へ流す。
-      // 消さずに済み、かつ繰り返し描かれることもなくなる。
       if (anchorTop) setStyle(el, "position", "absolute");
       else el.style.setProperty("visibility", "hidden", "important");
     }
-    // sticky は基準位置を飛ばすだけでは区切り描画に耐えないので、static まで落とす。
-    // sticky は通常フローでの配置は static と同じなので、レイアウトは動かない。
     for (const el of stickyElements) setStyle(el, "position", "static");
 
     const s = target.scroller;
@@ -311,7 +265,6 @@
 
     const clip = computeClip();
     const { pageW, pageH } = contentSize(clip);
-    // 画像上の位置はスクロール量そのもの。原点はコンテナの可視領域の左上に対応する。
     return { x: s.scrollLeft, y: s.scrollTop, pageW, pageH };
   }
 
@@ -331,10 +284,9 @@
     }
     if (message.type === "scrollTo") {
       scrollTo(message.x, message.y, message.isFirstTile).then(sendResponse);
-      return true; // 非同期で返す
+      return true;
     }
   });
 
-  // タブを離れたまま撮影が中断された場合に元へ戻す最後の砦。
   window.addEventListener("pagehide", restore);
 })();

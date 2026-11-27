@@ -1,18 +1,10 @@
-// タイルを1枚ずつ取り出してcanvasへ合成し、PNG / JPEG / PDF として保存する。
-// service worker 側ではなくこのページで合成するのは、DOM のある文脈の方が
-// blob URL の寿命を気にせずダウンロードまで完結できるため。
-
-// Chrome のcanvas上限。辺は65535px、面積はおよそ2^28px。
 const MAX_SIDE = 65535;
 const MAX_AREA = 268435456;
 
 const JPEG_QUALITY = 0.92;
-// PDFに埋め込むJPEGは少し強めに圧縮する。ページ数ぶん積み上がるため。
 const PDF_JPEG_QUALITY = 0.85;
 
-// A4縦 (210×297mm) をポイントで。
 const A4 = { w: 595.28, h: 841.89 };
-// 多くのPDFビューアが扱えるページの辺の上限 (200インチ)。
 const PDF_MAX_SIDE = 14400;
 
 const canvas = document.getElementById("canvas");
@@ -28,19 +20,13 @@ const buttons = {
   pdf: document.getElementById("save-pdf"),
 };
 
-// 設定のテンプレートから作った名前。入力欄を空にしたときもこれで保存する。
 let presetName = "capture";
-// 入力欄を手で書き換えたか。書き換えた後は設定変更で上書きしない。
 let filenameEdited = false;
 let summary = "";
-// 撮影したページの情報と撮影時刻。ファイル名テンプレートの展開に使う。
 let captureMeta = null;
 let capturedAt = null;
 
-// 手入力の名前に付ける長さの上限。設定の最大文字数は自動生成の名前を抑えるためのもので、
-// 自分で打った名前を黙って切り詰めるのは不親切なので、OSの上限の手前だけで止める。
 const CUSTOM_NAME_MAX = 200;
-// 拡張子まで打たれた場合に二重にならないよう落とす。
 const TYPED_EXTENSION = /\.(png|jpe?g|pdf)$/i;
 
 const ask = (message) => chrome.runtime.sendMessage({ __fpcResult: true, ...message });
@@ -54,19 +40,14 @@ async function main() {
 
   const { meta, count } = head;
   const notes = [];
-  // 撮影対象の可視領域。通常のページではビューポート全体と一致する。
   const clip = meta.clip || { x: 0, y: 0, w: meta.viewW, h: meta.viewH };
-  // スクロール領域の外(サイドバーやヘッダー)も含めた1画面。
-  // スクロールの主体がドキュメントなら clip と一致し、周囲は無い。
   const frame =
     meta.scrollerKind === "document" || !meta.windowH
       ? { w: clip.w, h: clip.h }
       : { w: meta.windowW, h: meta.windowH };
-  // スクロール領域が1画面より長いぶん。領域より右・下にある周囲はこの量だけずらして置く。
   const growW = meta.pageW - clip.w;
   const growH = meta.pageH - clip.h;
 
-  // 実寸(デバイスピクセル)。上限を超える場合だけ全体を縮小する。
   let width = Math.round((frame.w + growW) * meta.dpr);
   let height = Math.round((frame.h + growH) * meta.dpr);
   let scale = 1;
@@ -88,7 +69,6 @@ async function main() {
     if (!tile) continue;
     const blob = await (await fetch(tile.dataUrl)).blob();
     const bitmap = await createImageBitmap(blob);
-    // 座標はCSS px で受け、ここでデバイスピクセルへ直す。
     const put = (sx, sy, sw, sh, dx, dy, dw = sw, dh = sh) => {
       if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
       const d = meta.dpr;
@@ -104,11 +84,7 @@ async function main() {
         Math.round(dh * d * scale),
       );
     };
-    // 周囲は撮影中に動かないので、先頭(スクロール位置0)の1枚から取る。
     if (i === 0) drawFrame(ctx, put, clip, frame, growW, growH, 1 / meta.dpr);
-    // 撮影画像はビューポート全体。スクロールコンテナやiframeが対象のときは、
-    // その可視領域(clip)だけを切り出して使う。
-    // 置く位置は実際に到達したスクロール座標。これだけで重なりも最後の半端な行も吸収される。
     put(clip.x, clip.y, clip.w, clip.h, clip.x + tile.x, clip.y + tile.y);
     bitmap.close();
     info.textContent = `合成中… ${i + 1}/${count}`;
@@ -119,8 +95,6 @@ async function main() {
   if (meta.fallbackReason) notes.push(`高速モードが使えず連写しました (${meta.fallbackReason})`);
   if (meta.grew) notes.push("撮影中にページが伸びました(開始時点の高さで打ち切り)");
   if (meta.truncated) notes.push("タイル数の上限に達したため途中で打ち切りました");
-  // 高速モードは上限を超えると無言で全面黒を返す。手前で弾いてはいるが、
-  // 掴んでしまった場合に気づかず保存させないよう最後に確かめる。
   if (meta.method === "fast" && isBlank(ctx, width, height)) {
     notes.push("画像が真っ黒です。設定で撮影方法を「連写」に変えて撮り直してください");
   }
@@ -137,15 +111,9 @@ async function main() {
   setBusy(false);
 }
 
-// スクロール領域の外(サイドバー・ヘッダー・下端のバーなど)を描く。
-// 1画面を clip で縦横3つずつに割り、中央(=スクロール領域)以外の8区画を置く。
-// 領域より右・下の区画は、領域が伸びたぶん (growW, growH) だけずらす。
-// 周囲は1画面ぶんしか撮れていないので、ずらして空いた隙間は、
-// 領域に接する端の1行(1列)を引き伸ばして埋める。サイドバーの地の色が下まで続く形になる。
 function drawFrame(ctx, put, clip, frame, growW, growH, onePx) {
   const right = clip.x + clip.w;
   const bottom = clip.y + clip.h;
-  // [元の位置, 幅(高さ), ずらす量]
   const cols = [
     [0, clip.x, 0],
     [clip.x, clip.w, 0],
@@ -158,12 +126,10 @@ function drawFrame(ctx, put, clip, frame, growW, growH, onePx) {
   ];
   for (const [sx, sw, ox] of cols) {
     for (const [sy, sh, oy] of rows) {
-      if (sx === clip.x && sy === clip.y) continue; // 中身はタイルで描く
+      if (sx === clip.x && sy === clip.y) continue;
       put(sx, sy, sw, sh, sx + ox, sy + oy);
     }
   }
-  // 補間を切る。1px を引き伸ばすと、補間が元の矩形の外(隣の行)まで混ぜてしまい、
-  // 下へ行くほど隣の色に寄っていく。
   ctx.imageSmoothingEnabled = false;
   for (const [sx, sw, ox] of [cols[0], cols[2]]) {
     put(sx, bottom - onePx, sw, onePx, sx + ox, bottom, sw, growH);
@@ -174,8 +140,6 @@ function drawFrame(ctx, put, clip, frame, growW, growH, onePx) {
   ctx.imageSmoothingEnabled = true;
 }
 
-// 縦に散らした点がすべて純黒なら、撮影に失敗した画像とみなす。
-// 本当に全面が真っ黒なページはまず無く、外したとしても出るのは警告文だけ。
 function isBlank(ctx, width, height) {
   const x = Math.floor(width / 2);
   const samples = 24;
@@ -187,9 +151,6 @@ function isBlank(ctx, width, height) {
   return true;
 }
 
-// ファイル名は設定ページのテンプレートから作る。
-// 日時の変数には撮影時刻 (capturedAt) を渡す。展開のたびに現在時刻を使うと、
-// 同じ撮影結果をPNG→PDFと続けて保存しただけで名前がずれてしまうため。
 async function refreshFilename() {
   if (!captureMeta) return;
   const settings = await loadSettings();
@@ -198,8 +159,6 @@ async function refreshFilename() {
   if (!filenameEdited) filenameInput.value = presetName;
 }
 
-// 保存に使う名前(拡張子なし)。入力欄の値をそのまま使い、空なら設定の名前に戻す。
-// 手入力にも %DATE% などの変数を書けるよう、テンプレートとして展開する。
 function baseName() {
   const typed = filenameInput.value.trim().replace(TYPED_EXTENSION, "");
   if (!typed || !captureMeta) return presetName;
@@ -214,9 +173,8 @@ function setFilenameEdited(edited) {
 filenameInput.addEventListener("input", () =>
   setFilenameEdited(filenameInput.value !== presetName),
 );
-// Enter で確定したらPNGで保存する。いちばん使う形式なので。
 filenameInput.addEventListener("keydown", (event) => {
-  if (event.isComposing) return; // 変換の確定・取り消しは日本語入力に任せる
+  if (event.isComposing) return;
   if (event.key === "Enter" && !buttons.png.disabled) buttons.png.click();
   if (event.key === "Escape") resetFilename.click();
 });
@@ -226,12 +184,10 @@ resetFilename.addEventListener("click", () => {
 });
 openOptions.addEventListener("click", () => chrome.runtime.openOptionsPage());
 
-// 設定ページで変えたら、開きっぱなしの結果ページにも即反映する。
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "sync" && ("template" in changes || "maxLength" in changes)) void refreshFilename();
 });
 
-// 「1ページにまとめる」は、ページの辺がPDFの上限を超えると多くのビューアで開けない。
 function updatePdfLayoutOptions() {
   const singleHeight = canvas.height * (A4.w / canvas.width);
   const option = pdfLayout.querySelector('option[value="single"]');
@@ -263,8 +219,6 @@ function download(blob, filename) {
 const toBlob = (target, type, quality) =>
   new Promise((resolve) => target.toBlob(resolve, type, quality));
 
-// canvasの一部を切り出してJPEGにする。PDFのページ分割で使う。
-// JPEGは透過を持てないので、切り出し先を必ず白で塗ってから描く。
 const sliceCanvas = document.createElement("canvas");
 async function encodeSlice(sourceY, sliceHeight, quality) {
   sliceCanvas.width = canvas.width;
@@ -289,7 +243,6 @@ buttons.png.addEventListener("click", async () => {
 buttons.jpeg.addEventListener("click", async () => {
   setBusy(true, "JPEGを書き出し中…");
   try {
-    // 背景は合成時に白で塗ってあるので、そのまま変換してよい。
     download(await toBlob(canvas, "image/jpeg", JPEG_QUALITY), `${baseName()}.jpg`);
   } finally {
     setBusy(false);
@@ -300,7 +253,7 @@ buttons.pdf.addEventListener("click", async () => {
   setBusy(true, "PDFを書き出し中…");
   try {
     const pages = [];
-    const ptPerPx = A4.w / canvas.width; // 幅をA4に合わせる
+    const ptPerPx = A4.w / canvas.width;
 
     if (pdfLayout.value === "single") {
       const drawH = canvas.height * ptPerPx;
@@ -330,7 +283,6 @@ buttons.pdf.addEventListener("click", async () => {
           drawW: A4.w,
           drawH,
           x: 0,
-          // PDFの原点は左下。最後のページは中身が短いので上端に寄せる。
           y: A4.h - drawH,
         });
         info.textContent = `PDFを書き出し中… ${i + 1}/${total}ページ`;

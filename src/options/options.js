@@ -1,6 +1,3 @@
-// 設定ページ。入力のたびに保存し、プレビューを更新する。
-
-// プレビュー用のダミー。実際の撮影結果を使わずに形だけ見せる。
 const SAMPLE_META = {
   title: "サンプルページのタイトル",
   url: "https://example.com/docs/getting-started",
@@ -31,7 +28,6 @@ function flashStatus(text) {
 
 function renderPreview() {
   const name = buildFilename(templateInput.value, SAMPLE_META, maxLengthInput.value);
-  // 変数として解釈されなかった %...% が残っていれば、綴り間違いの可能性が高い。
   const unknown = templateInput.value.match(/%[A-Z]+%/g)?.filter((t) => name.includes(t)) ?? [];
   if (unknown.length) {
     preview.classList.add("invalid");
@@ -53,7 +49,6 @@ async function save() {
   flashStatus("保存しました");
 }
 
-// カーソル位置に変数を差し込む。末尾に追記するだけだと編集しづらい。
 function insertToken(token) {
   const start = templateInput.selectionStart ?? templateInput.value.length;
   const end = templateInput.selectionEnd ?? start;

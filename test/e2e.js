@@ -1,12 +1,3 @@
-// 合成結果のピクセルを直接検証するE2Eテスト。
-//   node test/e2e.js
-// Playwright が必要: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright
-//
-// 検証の考え方: フィクスチャの各行に一意な色を割り当て、合成画像の
-// 「文書座標 → 色」が一致するかを見る。ずれ・欠け・二重描画があれば必ず落ちる。
-// 通常のページ、本文が同一オリジンiframeに入ったページ、
-// 左にサイドバーがあり本文だけがスクロールするページの3通りで回す。
-
 const { chromium } = require("playwright");
 const { spawnSync } = require("child_process");
 const http = require("http");
@@ -14,7 +5,6 @@ const os = require("os");
 const path = require("path");
 const fs = require("fs");
 
-// 実行ファイルではなくアプリとして open で起動する (withBrowser を参照)。
 const BRAVE_APP = "/Applications/Brave Browser Nightly.app";
 const SRC = path.resolve(__dirname, "..");
 const PORT = 8931;
@@ -22,14 +12,10 @@ const ORIGIN = `http://localhost:${PORT}`;
 
 const VIEW_W = 900;
 const VIEW_H = 700;
-const HEAD_H = 60; // fixture.html の body padding-top
+const HEAD_H = 60;
 const ROW_H = 100;
 const ROWS = 40;
 
-// off = 合成画像上でスクロール領域が始まる位置。contentW = スクロール領域の幅。
-// out = 画像全体の大きさ(CSS px)。スクロール領域が対象のときは、周囲の1画面に
-// 「領域が伸びたぶん」を足した大きさになる。
-// fixture は検証の種類 ("standard" = fixture.html の固定要素, "sidebar" = 周囲の写り方)。
 const SCENARIOS = [
   {
     name: "通常のページ",
@@ -44,7 +30,6 @@ const SCENARIOS = [
     extras: true,
   },
   {
-    // iframe は (70, 50) に 760×520。外側のページも先頭の1画面ぶん写る。
     name: "同一オリジンiframe",
     url: `${ORIGIN}/iframe`,
     fixture: "standard",
@@ -57,7 +42,6 @@ const SCENARIOS = [
     extras: false,
   },
   {
-    // 本文は (200, 50) に 700×620。上に50px・下に30pxのバー、左に200pxのサイドバー。
     name: "サイドバー付きのページ",
     url: `${ORIGIN}/sidebar`,
     fixture: "sidebar",
@@ -86,8 +70,6 @@ function startServer() {
   });
 }
 
-// 実運用の権限は activeTab (クリックというユーザー操作で付与される)。
-// 自動操作にはそのジェスチャが無いので、テスト用コピーにだけ host_permissions を足す。
 function buildTestExtension() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fpc-ext-"));
   fs.cpSync(SRC, dir, {
@@ -114,7 +96,6 @@ const fmtSize = (n) =>
     ? (n / 1024 / 1024).toFixed(1) + "MB"
     : Math.round(n / 1024) + "KB";
 
-// 撮影を実行し、結果ページが使える状態になるまで待つ。
 async function capture(context, sw, url) {
   const resultPromise = context.waitForEvent("page", { timeout: 180000 });
   const error = await sw.evaluate(async (u) => {
@@ -175,22 +156,17 @@ async function checkImage(result, scenario) {
     samples.w === expectedW && samples.h === expectedH,
   );
 
-  // 縦1列を走査して、条件に合う色の帯が何回現れたかを数える。列は CSS px で渡す。
   const bands = await result.evaluate(
     ({ dpr, columns }) => {
       const c = document.getElementById("canvas");
       const ctx = c.getContext("2d");
       const preds = {
-        // 純色は表示先ディスプレイの色変換で寄せられることがある
-        // (外部ディスプレイ上の窓では #ff00ff が (255,64,255) で撮れた)。
-        // 行の色 (G=40固定) と取り違えない範囲で、色相が分かる程度に緩く判定する。
         magenta: (r, g, b) => r > 200 && g < 110 && b > 200,
         cyan: (r, g, b) => r < 80 && g > 200 && b > 200,
         yellow: (r, g, b) => r > 200 && g > 200 && b < 80,
         green: (r, g, b) => r < 80 && g > 200 && b < 80,
         orange: (r, g, b) => r > 200 && g > 90 && g < 180 && b < 80,
         blue: (r, g, b) => r < 80 && g < 80 && b > 200,
-        // 外側のページのグレー(#888)
         gray: (r, g, b) =>
           Math.abs(r - 136) < 6 && Math.abs(g - 136) < 6 && Math.abs(b - 136) < 6,
       };
@@ -206,7 +182,6 @@ async function checkImage(result, scenario) {
           if (hit) last = y;
           inBand = hit;
         }
-        // 帯の数と、最後に現れた位置 (CSS px)
         out[key] = { n, last: last < 0 ? -1 : Math.floor(last / dpr) };
       }
       return out;
@@ -226,7 +201,6 @@ async function checkImage(result, scenario) {
     return;
   }
 
-  // サイドバー付きのページ
   const { h } = scenario.out;
   expect("上のバーは先頭に1回だけ写る", "top", 1);
   expect("浮遊ウィジェットは写らない", "widget", 0);
@@ -242,9 +216,6 @@ async function checkImage(result, scenario) {
   );
 }
 
-// 帯を数える列 (CSS px)。[名前, x, 色]
-// ヘッダー・フッターは中央に白い文字があり、中央列で数えると字画で帯が分断されて
-// 1回しか写っていなくても複数回に数えてしまう。文字の無い左寄りの列で数える。
 function bandColumns(scenario) {
   const { off, contentW } = scenario;
   if (scenario.fixture === "standard") {
@@ -260,12 +231,11 @@ function bandColumns(scenario) {
   return [
     ["top", off.x + contentW / 2, "gray"],
     ["widget", VIEW_W - 50, "yellow"],
-    ["nav", 180, "orange"], // SIDEBAR の文字を避けた右寄りの列
+    ["nav", 180, "orange"],
     ["status", 100, "blue"],
   ];
 }
 
-// --remote-debugging-port=0 で起動すると、実際に使ったポートがこのファイルに書かれる。
 async function waitForDevToolsPort(userDataDir) {
   const file = path.join(userDataDir, "DevToolsActivePort");
   for (let i = 0; i < 200; i++) {
@@ -278,17 +248,6 @@ async function waitForDevToolsPort(userDataDir) {
   throw new Error("ブラウザのデバッグポートが開かない");
 }
 
-// シナリオごとにブラウザを立て直す。撮影のたびにデバッガの付け外しが起きるので、
-// 前のシナリオの状態を持ち越さないよう分離しておく。
-//
-// ブラウザは裏で起動し、作業中のアプリから前面を奪わない。
-// Playwright の launch はバイナリを直接起動するため、起動時と newPage() のたびに
-// ブラウザが前面へ出てしまう。そこで
-//   1. open -g (前面にしない) + --no-startup-window (窓なし) で起動し
-//   2. connectOverCDP で繋ぎ
-//   3. ページは Target.createTarget({newWindow, background}) で裏の窓に開く
-// 裏の窓でも描画を止めないよう、occluded 扱いによる間引きを切っておく。
-// ヘッドレスにしないのは、高速モードの不具合がデバッガの警告バー(窓のUI)に絡むため。
 async function withBrowser(ext, fn) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fpc-e2e-"));
   spawnSync("open", [
@@ -313,8 +272,6 @@ async function withBrowser(ext, fn) {
   const context = browser.contexts()[0];
   const cdp = await browser.newBrowserCDPSession();
 
-  // 撮影対象を裏の新しい窓に開き、内寸を VIEW_W×VIEW_H に合わせる。
-  // ビューポートのエミュレーションは使わない — デバッガの付け外しで解除されるため。
   const openPage = async (url) => {
     const pagePromise = context.waitForEvent("page", { timeout: 20000 });
     const { targetId } = await cdp.send("Target.createTarget", {
@@ -358,7 +315,6 @@ async function withBrowser(ext, fn) {
   const ext = buildTestExtension();
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "fpc-out-"));
   try {
-    // 高速モードを諦める条件。実撮影は重いので判定関数を直接呼ぶ。
     await withBrowser(ext, async (_context, sw) => {
       const blockers = await sw.evaluate(() => ({
         ok: fastModeBlocker(
@@ -438,8 +394,6 @@ async function withBrowser(ext, fn) {
         }
         await checkImage(result, scenario);
 
-        // 撮影で触ったスタイルとスクロール位置が元に戻っているか。
-        // 期待値は各要素の元の状態 (fixed のまま・見えるまま・top は 0px のまま)。
         const restored = await page.evaluate((fixture) => {
           const style = (doc, id) => getComputedStyle(doc.getElementById(id));
           if (fixture === "sidebar") {
@@ -477,7 +431,6 @@ async function withBrowser(ext, fn) {
           return;
         }
 
-        // 保存形式とファイル名は通常ページのケースだけで確認する。
         const save = async (buttonId, setup, tag) => {
           if (setup) await setup();
           const [download] = await Promise.all([
@@ -531,7 +484,6 @@ async function withBrowser(ext, fn) {
         const a4Count = Number(
           /\/Count (\d+)/.exec(pdfA4.bytes.toString("latin1"))?.[1],
         );
-        // 1800x8120px を幅595.28ptへ縮めると 1ページ 2545px 相当 → 4ページ
         report(
           `PDF(A4分割)で保存できる (${a4Count}ページ, ${fmtSize(pdfA4.bytes.length)})`,
           pdfA4.bytes.subarray(0, 5).toString("latin1") === "%PDF-" &&
@@ -554,7 +506,6 @@ async function withBrowser(ext, fn) {
           `count=${singleCount}`,
         );
 
-        // ファイル名テンプレート
         await sw.evaluate(() =>
           chrome.storage.sync.set({
             template: "%DOMAIN%-%TITLE%-%YEAR%%MONTH%%DAY%",
@@ -594,8 +545,6 @@ async function withBrowser(ext, fn) {
           `長さ ${shortName.length}`,
         );
 
-        // 結果ページの入力欄で任意の名前を付けられるか。
-        // 拡張子まで打っても二重にならず、禁止文字は落とし、変数も展開する。
         await result.fill("#filename", "メモ/手入力 %YEAR%.png");
         const custom = await save("save-png", null, "custom");
         const customExpected = `メモ_手入力 ${new Date().getFullYear()}.png`;
@@ -605,7 +554,6 @@ async function withBrowser(ext, fn) {
           `期待 ${customExpected}`,
         );
 
-        // 手入力した名前は設定を変えても上書きされない。
         await sw.evaluate(() => chrome.storage.sync.set({ template: "%DOMAIN%" }));
         await result.waitForFunction(
           () => document.getElementById("filename").placeholder === "localhost",
@@ -619,7 +567,6 @@ async function withBrowser(ext, fn) {
           kept,
         );
 
-        // ↺ で設定の名前に戻り、空欄なら設定の名前で保存する。
         await result.click("#reset-filename");
         const reset = await result.inputValue("#filename");
         await result.fill("#filename", "");
@@ -631,11 +578,9 @@ async function withBrowser(ext, fn) {
           `reset=${reset} file=${path.basename(empty.file)}`,
         );
 
-        // 長すぎて1ページに収まらない場合は A4分割へ退避するか。
-        // canvasの中身を捨てる操作なので、他の検証をすべて終えてから行う。
         const fallback = await result.evaluate(() => {
           const c = document.getElementById("canvas");
-          c.height = 70000; // 幅595ptに縮めても14400ptを超える高さ
+          c.height = 70000;
           updatePdfLayoutOptions();
           const option = document.querySelector(
             '#pdf-layout option[value="single"]',
@@ -651,7 +596,6 @@ async function withBrowser(ext, fn) {
           JSON.stringify(fallback),
         );
 
-        // 次のシナリオに影響しないよう既定へ戻す
         await sw.evaluate(() => chrome.storage.sync.clear());
         await result.close();
         await page.close();
